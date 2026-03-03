@@ -13,7 +13,7 @@ const PDFViewer = dynamic(() => import('@/components/PDFViewer'), {
   loading: () => <div style={{ flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center', backgroundColor: '#333', color: 'white' }}>Loading Viewer...</div>
 });
 
-const API_BASE = 'http://localhost:8000/api';
+const API_BASE = process.env.NEXT_PUBLIC_API_BASE || 'http://localhost:8000/api';
 
 interface DocumentMetadata {
   id: string;
@@ -152,6 +152,8 @@ function PDFNavigatorContent() {
 
     if (!matchingItem) {
       let minDistance = Infinity;
+      let nearestItem: TextItem | null = null;
+      
       pageItems.forEach(item => {
         const { x0, y0, x1, y1 } = item.bbox;
         const centerX = (x0 + x1) / 2;
@@ -160,10 +162,14 @@ function PDFNavigatorContent() {
         
         if (distance < minDistance) {
           minDistance = distance;
-          matchingItem = item;
+          nearestItem = item;
         }
       });
-      if (matchingItem) console.log('Nearest Match Found:', matchingItem.text, 'Distance:', minDistance);
+      
+      if (nearestItem) {
+        console.log('Nearest Match Found:', (nearestItem as TextItem).text, 'Distance:', minDistance);
+        matchingItem = nearestItem;
+      }
     }
 
     if (matchingItem) {
