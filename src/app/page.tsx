@@ -1,11 +1,17 @@
 'use client';
 
-import { useState, useEffect } from 'react';
+import { useState, useEffect, Suspense } from 'react';
+import { useRouter, useSearchParams } from 'next/navigation';
 import axios from 'axios';
 import { Upload, History, FileText, Loader2 } from 'lucide-react';
 import Sidebar from '@/components/Sidebar';
-import PDFViewer from '@/components/PDFViewer';
 import HistoryModal from '@/components/HistoryModal';
+import dynamic from 'next/dynamic';
+
+const PDFViewer = dynamic(() => import('@/components/PDFViewer'), {
+  ssr: false,
+  loading: () => <div style={{ flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center', backgroundColor: '#333', color: 'white' }}>Loading Viewer...</div>
+});
 
 const API_BASE = 'http://localhost:8000/api';
 
@@ -24,7 +30,10 @@ interface TextItem {
   bbox: { x0: number; y0: number; x1: number; y1: number };
 }
 
-export default function Home() {
+function PDFNavigatorContent() {
+  const router = useRouter();
+  const searchParams = useSearchParams();
+  
   const [currentDoc, setCurrentDoc] = useState<DocumentMetadata | null>(null);
   const [textItems, setTextItems] = useState<TextItem[]>([]);
   const [history, setHistory] = useState<DocumentMetadata[]>([]);
@@ -34,10 +43,41 @@ export default function Home() {
   const [currentPage, setCurrentPage] = useState(1);
   const [highlightBox, setHighlightBox] = useState<{ x0: number; y0: number; x1: number; y1: number } | null>(null);
 
-  // Fetch history on mount
+  // Read state from URL on mount
   useEffect(() => {
+    const docId = searchParams.get('docId');
+    const page = searchParams.get('page');
+    
+    if (docId) {
+      loadDocumentFromId(docId, page ? parseInt(page) : 1);
+    }
     fetchHistory();
   }, []);
+
+  // Update URL when state changes
+  useEffect(() => {
+    if (currentDoc) {
+      const params = new URLSearchParams();
+      params.set('docId', currentDoc.id);
+      params.set('page', currentPage.toString());
+      router.push(`?${params.toString()}`);
+    }
+  }, [currentDoc, currentPage]);
+
+  const loadDocumentFromId = async (docId: string, page: number) => {
+    try {
+      // Get document metadata
+      const historyRes = await axios.get(`${API_BASE}/documents`);
+      const doc = historyRes.data.find((d: DocumentMetadata) => d.id === docId);
+      if (doc) {
+        setCurrentDoc(doc);
+        fetchItems(docId);
+        setCurrentPage(page);
+      }
+    } catch (error) {
+      console.error('Error loading document from URL:', error);
+    }
+  };
 
   const fetchHistory = async () => {
     try {
@@ -71,6 +111,7 @@ export default function Home() {
       setCurrentDoc(newDoc);
       fetchItems(newDoc.id);
       fetchHistory();
+      setCurrentPage(1);
     } catch (error) {
       console.error('Error uploading file:', error);
       alert('Failed to upload PDF. Please ensure it is a valid PDF file.');
@@ -89,23 +130,26 @@ export default function Home() {
   };
 
   const handleItemClick = (item: TextItem) => {
+    console.log('Item Clicked:', item.text, 'BBox:', item.bbox, 'ID:', item.id);
     setSelectedItemId(item.id);
     setCurrentPage(item.page_index + 1);
     setHighlightBox(item.bbox);
   };
 
   const handlePageClick = (pageIndex: number, x: number, y: number) => {
-    // Filter items by page
+    console.log('Page Clicked at:', { x, y, pageIndex });
     const pageItems = textItems.filter(item => item.page_index === pageIndex);
     if (pageItems.length === 0) return;
 
-    // 1. Check if point is inside any bbox
     let matchingItem = pageItems.find(item => {
       const { x0, y0, x1, y1 } = item.bbox;
       return x >= x0 && x <= x1 && y >= y0 && y <= y1;
     });
 
-    // 2. If not, find nearest item by distance to center
+    if (matchingItem) {
+      console.log('Direct Match Found:', matchingItem.text);
+    }
+
     if (!matchingItem) {
       let minDistance = Infinity;
       pageItems.forEach(item => {
@@ -119,13 +163,19 @@ export default function Home() {
           matchingItem = item;
         }
       });
+      if (matchingItem) console.log('Nearest Match Found:', matchingItem.text, 'Distance:', minDistance);
     }
 
     if (matchingItem) {
       setSelectedItemId(matchingItem.id);
       setHighlightBox(matchingItem.bbox);
-      // We don't change page here because we are already on the page
+      setCurrentPage(pageIndex + 1);
     }
+  };
+
+  const handleResetView = () => {
+    setSelectedItemId(null);
+    setHighlightBox(null);
   };
 
   return (
@@ -135,7 +185,7 @@ export default function Home() {
           <FileText className="text-primary" size={24} color="var(--primary-color)" />
           <h1 style={{ fontSize: '1.25rem', fontWeight: 700 }}>PDF Navigator</h1>
           {currentDoc && (
-            <span style={{ marginLeft: '12px', fontSize: '14px', color: 'var(--text-secondary)' }}>
+            <span style={{ marginLeft: '12px', fontSize: '14px', color: 'var(--text-secondary)', maxWidth: '300px', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
               {currentDoc.filename}
             </span>
           )}
@@ -174,6 +224,7 @@ export default function Home() {
               highlightBox={highlightBox}
               onPageChange={(page) => setCurrentPage(page)}
               onPageClick={handlePageClick}
+              onReset={handleResetView}
             />
           </>
         ) : (
@@ -191,5 +242,13 @@ export default function Home() {
         onSelect={handleSelectDoc}
       />
     </div>
+  );
+}
+
+export default function Home() {
+  return (
+    <Suspense fallback={<div>Loading...</div>}>
+      <PDFNavigatorContent />
+    </Suspense>
   );
 }
